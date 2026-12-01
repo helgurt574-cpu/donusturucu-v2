@@ -1,0 +1,329 @@
+# Refresh every desktop package of a release with the current application code.
+# Each package is rebuilt from the released one (only the donusturucu/ code folder changes),
+# installed or unpacked on its own operating system and must pass the built-in self test.
+# The new release stays a draft until every package has passed; the old release is kept.
+# Release notes come from .github/release-notes.md.
+name: Paketleri yenile
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: Paketlerin alınacağı mevcut sürüm
+        default: 'v1.9.2'
+        required: true
+      intel_tag:
+        description: Intel Mac paketinin alınacağı sürüm
+        default: 'v1.9.2-intel'
+        required: true
+      new_tag:
+        description: Oluşturulacak yeni sürüm
+        required: true
+      only:
+        description: Yalnız bu paketler (virgülle; ör. deb,macos,appimage-arm64) veya all
+        default: all
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  SRC: ${{ inputs.source_tag }}
+  SRC_INTEL: ${{ inputs.intel_tag }}
+  NEW: ${{ inputs.new_tag }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Taslak sürümü oluştur, değişmeyen dosyaları kopyala
+        run: |
+          set -e
+          if gh release view "$NEW" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "$NEW zaten var"; exit 0; fi
+          gh release create "$NEW" -R "$GITHUB_REPOSITORY" --draft --title "Dönüştürücü — Masaüstü ${NEW#v}" --notes-file .github/release-notes.md --target "$GITHUB_SHA"
+          mkdir same && cd same
+          gh release download "$SRC" -R "$GITHUB_REPOSITORY" -p 'Donusturucu-Android-*' -p '*.pdf' -p 'KURULUM.txt'
+          gh release upload "$NEW" -R "$GITHUB_REPOSITORY" *
+
+  appimage:
+    needs: prepare
+    if: inputs.only == 'all' || contains(inputs.only, 'appimage')
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            platform: linux/amd64
+            images: ubuntu:24.04 fedora:41 debian:12
+          - arch: arm64
+            platform: linux/arm64
+            images: debian:12
+    steps:
+      - uses: actions/checkout@v4
+        if: inputs.only == 'all' || contains(inputs.only, format('appimage-{0}', matrix.arch))
+      - uses: docker/setup-qemu-action@v3
+        if: matrix.arch == 'arm64' && (inputs.only == 'all' || contains(inputs.only, 'appimage-arm64'))
+      - name: Araçlar
+        if: inputs.only == 'all' || contains(inputs.only, format('appimage-{0}', matrix.arch))
+        run: sudo apt-get update -q && sudo apt-get install -yq squashfs-tools zstd
+      - name: Paketi indir ve kodu yenile
+        if: inputs.only == 'all' || contains(inputs.only, format('appimage-{0}', matrix.arch))
+        run: |
+          set -e
+          gh release download "$SRC" -R "$GITHUB_REPOSITORY" -p "Donusturucu-Linux-${{ matrix.arch }}.AppImage" -D old
+          mkdir -p out
+          sh packaging/refresh_appimage.sh "old/Donusturucu-Linux-${{ matrix.arch }}.AppImage" "out/Donusturucu-Linux-${{ matrix.arch }}.AppImage" "$RUNNER_TEMP/work"
+          rm -rf "$RUNNER_TEMP/work" old
+      - name: Temiz dağıtımlarda kendi kendine test
+        if: inputs.only == 'all' || contains(inputs.only, format('appimage-{0}', matrix.arch))
+        run: |
+          set -e
+          mkdir -p results test
+          cp out/*.AppImage test/
+          # TEST COPY ONLY: QEMU's binfmt entry requires zero padding where AppImages keep "AI\x02".
+          [ "${{ matrix.arch }}" = arm64 ] && printf '\0\0\0' | dd of="$(ls test/*.AppImage)" bs=1 seek=8 count=3 conv=notrunc status=none
+          for image in ${{ matrix.images }}; do
+            name=$(echo "$image" | tr ':/' '__')
+            echo "::group::$image"
+            docker run --rm --platform ${{ matrix.platform }} -e HOME=/root -e ARCH="${{ matrix.arch }}" \
+              -v "$PWD/test":/in:ro -v "$PWD/results":/out "$image" sh -c '
+                cd /root && /in/*.AppImage --appimage-extract >/dev/null
+                if [ "$ARCH" = arm64 ]; then
+                  # TEST ONLY: QEMU user emulation cannot load seccomp filters; real ARM devices can.
+                  sed -i "s|^    raise RuntimeError(.Local offline isolation unavailable: .+_seccomp_probe()\[1\])|    return args|" squashfs-root/app/donusturucu/runtime.py
+                fi
+                squashfs-root/AppRun --selftest /out/'"$name"'.json' | tee "results/$name.log"
+            echo "::endgroup::"
+            grep -q "TÜM TESTLER GEÇTİ" "results/$name.log" || { echo "::error::$image testi geçmedi"; exit 1; }
+          done
+      - uses: actions/upload-artifact@v4
+        if: always() && (inputs.only == 'all' || contains(inputs.only, format('appimage-{0}', matrix.arch)))
+        with:
+          name: appimage-${{ matrix.arch }}-test
+          path: results
+          retention-days: 7
+      - name: Taslak sürüme yükle
+        if: inputs.only == 'all' || contains(inputs.only, format('appimage-{0}', matrix.arch))
+        run: |
+          gh release upload "$NEW" -R "$GITHUB_REPOSITORY" --clobber out/Donusturucu-Linux-${{ matrix.arch }}.AppImage
+
+  deb:
+    needs: prepare
+    if: inputs.only == 'all' || contains(inputs.only, 'deb')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Paketi indir ve kodu yenile
+        run: |
+          set -e
+          gh release download "$SRC" -R "$GITHUB_REPOSITORY" -p 'donusturucu-kali-amd64.deb' -D old
+          dpkg-deb -R old/donusturucu-kali-amd64.deb tree
+          ls tree/usr/share/donusturucu; cat tree/usr/bin/donusturucu 2>/dev/null | head -20 || true
+          test -d tree/usr/share/donusturucu/donusturucu
+          echo "Python sürümüne bağlı dosyalar:"; find tree -name '*cpython-3*' -o -name 'python3.1*' | head -20
+          grep -E '^(Depends|Version)' tree/DEBIAN/control
+          # The bundled pandoc links liblua5.4 but the package never declared it.
+          grep -q 'liblua5.4-0' tree/DEBIAN/control || sed -i 's/^Depends: \(.*\)$/Depends: \1, liblua5.4-0/' tree/DEBIAN/control
+          grep '^Depends' tree/DEBIAN/control
+          rm -rf tree/usr/share/donusturucu/donusturucu
+          cp -r donusturucu tree/usr/share/donusturucu/donusturucu
+          find tree -name __pycache__ -prune -exec rm -rf {} +
+          APPV=$(python3 -c "import sys;sys.path.insert(0,'.');from donusturucu import VERSION;print(VERSION)")
+          echo "APPV=$APPV" >> "$GITHUB_ENV"
+          sed -i "s/^Version: .*/Version: $APPV+deb13/" tree/DEBIAN/control
+          mkdir -p out && dpkg-deb --root-owner-group -Zxz -b tree out/donusturucu-debian13-amd64.deb
+      - name: Kali için konuşma ortamını Kali'nin Python sürümüyle kur
+        run: |
+          set -e
+          # Only the speech environment (compiled numpy, ctranslate2, onnxruntime…) depends on the
+          # Python version; it is rebuilt at its install path inside current Kali, the rest is unchanged.
+          mv tree kali && rm -rf old kali/usr/share/donusturucu/asr-env
+          docker run --rm -e DEBIAN_FRONTEND=noninteractive -e OWNER="$(id -u):$(id -g)" -v "$PWD":/w -w /w kalilinux/kali-rolling sh -c '
+            set -e
+            apt-get update -q >/dev/null && apt-get install -yq python3 python3-venv >/dev/null
+            E=/usr/share/donusturucu/asr-env
+            python3 -m venv $E
+            $E/bin/pip install -q --no-cache-dir --only-binary=:all: -r packaging/requirements-speech-linux.txt
+            $E/bin/pip uninstall -yq pip
+            rm -f $E/bin/pip* $E/bin/activate* $E/bin/Activate*
+            find $E -name __pycache__ -prune -exec rm -rf {} +
+            $E/bin/python -c "import faster_whisper,ctranslate2,onnxruntime,av,numpy,sys;print(\"konuşma ortamı hazır, Python\",sys.version.split()[0])"
+            python3 -c "import sys;print(\"%d.%d\" % sys.version_info[:2])" > python-version
+            cp -a $E kali/usr/share/donusturucu/asr-env
+            chown -R $OWNER kali/usr/share/donusturucu/asr-env python-version'
+          V=$(cat python-version); NEXT=$(python3 -c "import sys;a,b=sys.argv[1].split('.');print(f'{a}.{int(b)+1}')" "$V")
+          sed -i "s/python3 (>= 3\.[0-9]*), python3 (<< 3\.[0-9]*)/python3 (>= $V), python3 (<< $NEXT)/; s/^Version: .*/Version: $APPV+kali1/" kali/DEBIAN/control
+          grep -E '^(Version|Depends)' kali/DEBIAN/control
+          ls -l kali/usr/share/donusturucu/asr-env/bin kali/usr/share/donusturucu/asr-env/lib
+          dpkg-deb --root-owner-group -Zxz -b kali out/donusturucu-kali-amd64.deb
+          rm -rf kali python-version
+      - name: Temiz sistemlere kur ve kendi kendine test
+        run: |
+          set -e
+          mkdir -p results
+          for row in "donusturucu-debian13-amd64.deb debian:trixie debian13" "donusturucu-kali-amd64.deb kalilinux/kali-rolling kali"; do
+            set -- $row
+            echo "::group::$2"
+            docker run --rm -e DEBIAN_FRONTEND=noninteractive -e DEB="$1" -v "$PWD/out":/in:ro -v "$PWD/results":/out "$2" sh -c '
+              apt-get update -q >/dev/null && apt-get install -yq /in/$DEB >/dev/null
+              python3 --version
+              echo "Bildirilmemiş kütüphane taraması:"; for f in $(find /usr/share/donusturucu/vendor /usr/share/donusturucu/asr-env -type f \( -perm -u+x -o -name "*.so*" \)); do ldd "$f" 2>/dev/null | grep "not found" | sed "s|^|  $f:|"; done
+              cd /tmp && PYTHONPATH=/usr/share/donusturucu:/usr/share/donusturucu/vendor/python python3 -m donusturucu.selftest /out/'"$3"'.json' | tee "results/$3.log"
+            echo "::endgroup::"
+            grep -q "TÜM TESTLER GEÇTİ" "results/$3.log" || { echo "::error::$2 testi geçmedi"; exit 1; }
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deb-test
+          path: results
+          retention-days: 7
+      - name: Taslak sürüme yükle
+        run: |
+          gh release upload "$NEW" -R "$GITHUB_REPOSITORY" --clobber out/donusturucu-debian13-amd64.deb out/donusturucu-kali-amd64.deb
+
+  windows:
+    needs: prepare
+    if: inputs.only == 'all' || contains(inputs.only, 'windows')
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Kurulum paketini aç ve kodu yenile
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download $env:SRC -R $env:GITHUB_REPOSITORY -p 'Donusturucu-Windows-x64-Kurulum.exe' -D old
+          & 7z x old\Donusturucu-Windows-x64-Kurulum.exe -oext -y | Select-Object -Last 3
+          $app = if (Test-Path 'ext\$INSTDIR') { 'ext\$INSTDIR' } else { 'ext' }
+          Get-ChildItem $app | Select-Object Name
+          foreach ($junk in '$PLUGINSDIR','[NSIS].nsi','Kaldir.exe') { $p = Join-Path $app $junk; if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } }
+          if (-not (Test-Path "$app\donusturucu\core.py")) { throw 'donusturucu klasörü bulunamadı' }
+          Remove-Item "$app\donusturucu" -Recurse -Force
+          Copy-Item donusturucu "$app\donusturucu" -Recurse
+          Get-ChildItem "$app\donusturucu" -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
+          Remove-Item old -Recurse -Force
+          "APP=$((Resolve-Path $app).Path)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: NSIS ile yeniden paketle
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory out -Force | Out-Null
+          $exe = (Join-Path (Resolve-Path out).Path 'Donusturucu-Windows-x64-Kurulum.exe')
+          python -c "import sys;sys.path.insert(0,'packaging');import build_desktop_installers as b;from pathlib import Path;open('installer.nsi','w',encoding='utf-8').write(b.nsis_script(Path(sys.argv[1]),Path(sys.argv[2])))" "$env:APP" "$exe"
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $makensis) { $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe' }
+          if (-not (Test-Path $makensis)) { choco install nsis -y --no-progress | Out-Null; $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe' }
+          & $makensis -V2 -INPUTCHARSET UTF8 installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis $LASTEXITCODE" }
+          Get-Item $exe | Select-Object Name,Length
+      - name: Sessiz kur ve kurulum testini oku
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Start-Process -FilePath out\Donusturucu-Windows-x64-Kurulum.exe -ArgumentList '/S','/D=C:\DonusturucuTest' -Wait -PassThru
+          "Kurulum çıkış kodu: $($p.ExitCode)"
+          Get-Content C:\DonusturucuTest\installation.log -Tail 40 -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory results -Force | Out-Null
+          Copy-Item C:\DonusturucuTest\installation-test.json results\windows.json
+          $r = Get-Content results\windows.json -Raw -Encoding utf8 | ConvertFrom-Json
+          $r.checks | ForEach-Object { "{0} {1} — {2}" -f ($(if ($_.ok) {'PASS'} else {'FAIL'}), $_.name, $_.detail) }
+          if (-not $r.passed) { throw 'Windows kurulum testi geçmedi' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-test
+          path: results
+          retention-days: 7
+      - name: Taslak sürüme yükle
+        run: |
+          gh release upload $env:NEW -R $env:GITHUB_REPOSITORY --clobber out\Donusturucu-Windows-x64-Kurulum.exe
+
+  macos:
+    needs: prepare
+    if: inputs.only == 'all' || contains(inputs.only, 'macos')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            name: Apple-Silicon
+            tag_var: SRC
+            machine: arm64
+          - runner: macos-15-intel
+            name: Intel
+            tag_var: SRC_INTEL
+            machine: x86_64
+    runs-on: ${{ matrix.runner }}
+    env:
+      PKG: Donusturucu-macOS-${{ matrix.name }}-Kurulum.pkg
+    steps:
+      - uses: actions/checkout@v4
+      - name: Paketi aç ve kodu yenile
+        run: |
+          set -e
+          TAG=${{ matrix.tag_var == 'SRC' && inputs.source_tag || inputs.intel_tag }}
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$PKG" -D old
+          pkgutil --expand-full "old/$PKG" x
+          ls x x/Donusturucu.pkg; cat x/Donusturucu.pkg/PackageInfo | head -3
+          APP=x/Donusturucu.pkg/Payload/Applications/Donusturucu.app/Contents/Resources/app
+          test -f "$APP/donusturucu/core.py"
+          rm -rf "$APP/donusturucu" && cp -R donusturucu "$APP/donusturucu"
+          find "$APP/donusturucu" -name __pycache__ -prune -exec rm -rf {} +
+          rm -rf old
+      - name: pkgbuild ile yeniden paketle
+        run: |
+          set -e
+          P=x/Donusturucu.pkg
+          IDENT=$(sed -n 's/.*identifier="\([^"]*\)".*/\1/p' $P/PackageInfo | head -1)
+          VER=$(sed -n 's/.*pkg-info[^>]*version="\([^"]*\)".*/\1/p' $P/PackageInfo | head -1)
+          echo "id=$IDENT version=$VER"
+          pkgbuild --analyze --root $P/Payload component.plist
+          # Install exactly into /Applications, never into another copy macOS finds (nested LibreOffice.app too).
+          python3 -c "import plistlib;p=plistlib.load(open('component.plist','rb'));[b.update(BundleIsRelocatable=False) for b in p];plistlib.dump(p,open('component.plist','wb'));print(len(p),'bundle')"
+          mkdir -p comp out
+          pkgbuild --root $P/Payload --scripts $P/Scripts --component-plist component.plist --identifier "$IDENT" --version "$VER" --install-location / comp/Donusturucu.pkg
+          productbuild --distribution x/Distribution --package-path comp "out/$PKG"
+          ls -la out
+      - name: Kur ve kurulum testini oku
+        run: |
+          set -e
+          sudo installer -pkg "out/$PKG" -target /
+          APP=/Applications/Donusturucu.app/Contents/Resources/app
+          tail -40 "$APP/installation.log" || true
+          mkdir -p results && cp "$APP/installation-test.json" results/macos.json
+          python3 -c "import json,sys;r=json.load(open('results/macos.json'));[print(('PASS ' if c['ok'] else 'FAIL ')+c['name']+' — '+str(c['detail'])) for c in r['checks']];print('makine:',r['machine']);raise SystemExit(0 if r['passed'] and r['machine']==sys.argv[1] else 1)" ${{ matrix.machine }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-${{ matrix.name }}-test
+          path: results
+          retention-days: 7
+      - name: Taslak sürüme yükle
+        run: |
+          gh release upload "$NEW" -R "$GITHUB_REPOSITORY" --clobber "out/$PKG"
+
+  publish:
+    needs: [appimage, deb, windows, macos]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Bütün paketler geçtiyse sürümü yayımla
+        run: |
+          set -e
+          gh release view "$NEW" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | tee assets.txt
+          for f in Donusturucu-Linux-x86_64.AppImage Donusturucu-Linux-arm64.AppImage donusturucu-kali-amd64.deb donusturucu-debian13-amd64.deb \
+                   Donusturucu-Windows-x64-Kurulum.exe Donusturucu-macOS-Apple-Silicon-Kurulum.pkg Donusturucu-macOS-Intel-Kurulum.pkg; do
+            grep -qx "$f" assets.txt || { echo "Henüz yenilenmedi: $f (taslak olarak bekliyor)"; exit 0; }
+          done
+          # One checksum list for every package, from the digests GitHub computed on upload.
+          gh release view "$NEW" -R "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[]|select(.name|test("\\.(apk|deb|AppImage|exe|pkg)$"))|"\(.digest|ltrimstr("sha256:"))  \(.name)"' > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$NEW" -R "$GITHUB_REPOSITORY" --clobber SHA256SUMS.txt
+          gh release edit "$NEW" -R "$GITHUB_REPOSITORY" --draft=false --latest

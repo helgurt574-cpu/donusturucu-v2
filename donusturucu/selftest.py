@@ -66,6 +66,34 @@ def main(argv=None):
         def pdf_split():
             return f"{len(editor.execute(Request('split',[state['pdf']],root/'split',page_count='1')))} parça"
         check('PDF parçalama',pdf_split)
+        def html_images():
+            import base64
+            from pypdf import PdfReader
+            pictures=root/'html';pictures.mkdir()
+            for name in ['gomulu.png','yan resim.png','foto.webp']:
+                runner.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc=s=1600x1000','-frames:v','1','-y',str(pictures/name)])
+            embedded=base64.b64encode((pictures/'gomulu.png').read_bytes()).decode()
+            page=pictures/'Haber.html'
+            page.write_text('<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><h2>Başlık</h2>'
+                f'<img src="data:image/png;base64,{embedded}"><p>Gömülü resim</p><img src="yan%20resim.png"><p>Yanındaki dosya</p>'
+                '<img src="foto.webp"><p>WebP</p></body></html>',encoding='utf-8')
+            pdf=runner.convert(core.detect(page),'pdf',root/'html-pdf')
+            widths=[]
+            for sheet in PdfReader(pdf).pages:
+                # Drawn width of every picture: the x scale of the transformation matrix at each "Do".
+                stack=[];ctm=[1,0,0,1,0,0]
+                for operands,operator in sheet.get_contents().operations:
+                    if operator==b'q':stack.append(ctm)
+                    elif operator==b'Q':ctm=stack.pop() if stack else [1,0,0,1,0,0]
+                    elif operator==b'cm':
+                        a,b,c,d,e,f=(float(x) for x in operands)
+                        ctm=[a*ctm[0]+b*ctm[2],a*ctm[1]+b*ctm[3],c*ctm[0]+d*ctm[2],c*ctm[1]+d*ctm[3],e*ctm[0]+f*ctm[2]+ctm[4],e*ctm[1]+f*ctm[3]+ctm[5]]
+                    elif operator==b'Do':widths.append(abs(ctm[0]))
+            shown=[w for w in widths if w>100]   # a missing picture leaves only a 16 px placeholder icon
+            assert len(shown)==3,f'görünen resim sayısı {len(shown)}/3 ({[round(w) for w in widths]} pt)'
+            assert max(shown)<=500,f'resim sayfadan taşıyor: {max(shown)/72*2.54:.1f} cm'
+            return f'3 resim sayfaya sığdı (en geniş {max(shown)/72*2.54:.1f} cm)'
+        check('HTML→PDF resimler',html_images)
         def ocr():
             from .ocr import image_text
             import shutil

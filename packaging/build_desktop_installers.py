@@ -77,7 +77,13 @@ def windows(cache,work,dist):
     shutil.copy2(cache/'donusturucu.ico',app/'donusturucu.ico')
     output=dist/'Donusturucu-Windows-x64-Kurulum.exe'
     script=work/'installer.nsi'
-    script.write_text(r'''Unicode true
+    script.write_text(nsis_script(app,output),encoding='utf-8')
+    run(['makensis','-V2','-INPUTCHARSET','UTF8',script])
+    return output
+
+def nsis_script(app,output):
+    """The NSIS installer script for a ready Windows payload folder (also used to refresh a release)."""
+    return (r'''Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
 Name "Dönüştürücü"
@@ -136,9 +142,7 @@ RMDir /r "$SMPROGRAMS\Dönüştürücü"
 DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Donusturucu"
 RMDir /r "$INSTDIR"
 SectionEnd
-'''.replace('@VERSION@',VERSION).replace('@OUTPUT@',str(output)).replace('@APP@',str(app)),encoding='utf-8')
-    run(['makensis','-V2','-INPUTCHARSET','UTF8',script])
-    return output
+''').replace('@VERSION@',VERSION).replace('@OUTPUT@',str(output)).replace('@APP@',str(app))
 
 def icns(svg,out):
     import gi

@@ -2,6 +2,7 @@
 from __future__ import annotations
 import codecs
 import errno
+import itertools
 import dataclasses
 import json
 import mimetypes
@@ -466,8 +467,20 @@ class Runner:
             return out
         # Work with content-derived suffixes, including intentionally misnamed OOXML files.
         if kind not in FILTERS: kind='document'
-        if source==info.path:
+        original=source==info.path
+        if original:
             suffix=info.fmt if info.fmt in DOCUMENT_INPUT|SHEET_INPUT|SLIDE_INPUT else info.path.suffix.lstrip('.')
             normalized=work/('source.'+suffix)
             shutil.copyfile(source,normalized); source=normalized
+        if kind=='document' and source.suffix.lower() in {'.html','.htm'}:
+            # Oversized pictures would run off the page; relative ones would be lost in the copy.
+            from .html_images import fit_images
+            pictures=work/'pictures';pictures.mkdir(exist_ok=True);count=itertools.count()
+            def to_png(data):
+                index=next(count);raw=pictures/f'{index}.img';png=pictures/f'{index}.png'
+                raw.write_bytes(data)
+                try:self.run(['ffmpeg','-v','error','-i',str(raw),'-frames:v','1','-y',str(png)],timeout=120)
+                except (ConversionError,OSError):return None
+                return png.read_bytes() if png.exists() and png.stat().st_size else None
+            source=fit_images(source,work/('fitted'+source.suffix),info.path.parent if original else source.parent,to_png)
         return self._office(source,target,kind,work)
