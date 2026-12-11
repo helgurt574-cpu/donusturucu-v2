@@ -120,21 +120,28 @@ jobs:
         run: |
           set -e
           gh release download "$SRC" -R "$GITHUB_REPOSITORY" -p 'donusturucu-kali-amd64.deb' -D old
-          dpkg-deb -R old/donusturucu-kali-amd64.deb tree
-          ls tree/usr/share/donusturucu; cat tree/usr/bin/donusturucu 2>/dev/null | head -20 || true
-          test -d tree/usr/share/donusturucu/donusturucu
-          echo "Python sürümüne bağlı dosyalar:"; find tree -name '*cpython-3*' -o -name 'python3.1*' | head -20
-          grep -E '^(Depends|Version)' tree/DEBIAN/control
-          # The bundled pandoc links liblua5.4 but the package never declared it.
-          grep -q 'liblua5.4-0' tree/DEBIAN/control || sed -i 's/^Depends: \(.*\)$/Depends: \1, liblua5.4-0/' tree/DEBIAN/control
-          grep '^Depends' tree/DEBIAN/control
-          rm -rf tree/usr/share/donusturucu/donusturucu
-          cp -r donusturucu tree/usr/share/donusturucu/donusturucu
-          find tree -name __pycache__ -prune -exec rm -rf {} +
+          # Since 1.9.3 the release has its own Python 3.13 package; the Kali one then targets 3.14
+          # and must not be the base for Debian 13. Older releases only have the Kali package (3.13).
+          gh release download "$SRC" -R "$GITHUB_REPOSITORY" -p 'donusturucu-debian13-amd64.deb' -D old \
+            || cp old/donusturucu-kali-amd64.deb old/donusturucu-debian13-amd64.deb
+          refresh() {  # $1 = old .deb, $2 = tree to unpack and update
+            dpkg-deb -R "$1" "$2"
+            test -d "$2/usr/share/donusturucu/donusturucu"
+            echo "$1 — Python sürümüne bağlı dosyalar:"; find "$2" -name '*cpython-3*' -o -name 'python3.1*' | head -5
+            # The bundled pandoc links liblua5.4 but the package never declared it.
+            grep -q 'liblua5.4-0' "$2/DEBIAN/control" || sed -i 's/^Depends: \(.*\)$/Depends: \1, liblua5.4-0/' "$2/DEBIAN/control"
+            grep -E '^(Depends|Version)' "$2/DEBIAN/control"
+            rm -rf "$2/usr/share/donusturucu/donusturucu"
+            cp -r donusturucu "$2/usr/share/donusturucu/donusturucu"
+            find "$2" -name __pycache__ -prune -exec rm -rf {} +
+          }
+          refresh old/donusturucu-debian13-amd64.deb deb13
+          refresh old/donusturucu-kali-amd64.deb tree
           APPV=$(python3 -c "import sys;sys.path.insert(0,'.');from donusturucu import VERSION;print(VERSION)")
           echo "APPV=$APPV" >> "$GITHUB_ENV"
-          sed -i "s/^Version: .*/Version: $APPV+deb13/" tree/DEBIAN/control
-          mkdir -p out && dpkg-deb --root-owner-group -Zxz -b tree out/donusturucu-debian13-amd64.deb
+          sed -i "s/^Version: .*/Version: $APPV+deb13/" deb13/DEBIAN/control
+          mkdir -p out && dpkg-deb --root-owner-group -Zxz -b deb13 out/donusturucu-debian13-amd64.deb
+          rm -rf deb13
       - name: Kali için konuşma ortamını Kali'nin Python sürümüyle kur
         run: |
           set -e
