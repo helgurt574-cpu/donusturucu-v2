@@ -56,7 +56,7 @@ def self_test(report):
     raise SystemExit(0 if data['passed'] else 1)
 
 if '--speech-worker' in sys.argv:
-    from donusturucu.speech_worker import main as speech_main
+    from donusturucu.speech_worker import cli as speech_main
     speech_main(sys.argv[sys.argv.index('--speech-worker')+1:]);raise SystemExit(0)
 
 if '--self-test' in sys.argv:self_test(sys.argv[sys.argv.index('--self-test')+1])

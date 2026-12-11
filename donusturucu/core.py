@@ -12,6 +12,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -242,7 +243,9 @@ class Runner:
                 with self._lock: self.process=None
                 self.check()
                 if proc.returncode:
-                    detail=self._tail(logpath,5000)
+                    # Windows reports crashes as NTSTATUS codes (0xC0000005 = access violation).
+                    code=proc.returncode
+                    detail=self._tail(logpath,5000).rstrip()+'\nexit code '+(hex(code&0xFFFFFFFF) if sys.platform=='win32' and (code<0 or code>255) else str(code))
                     raise ConversionError('conversion_failed',detail)
 
     @staticmethod
