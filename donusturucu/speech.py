@@ -31,8 +31,9 @@ def transcribe(runner,source,output,language,duration,offset=0):
     try:runner.run(args,duration=duration,timeout=48*3600)
     except ConversionError as error:
         if isinstance(error,Cancelled):raise
-        # A broken GPU driver can kill the worker outright; the CPU path is always available.
+        # A broken GPU driver or a native crash with many CPU threads (Windows stack
+        # overflow) kills the worker outright; two CPU threads is the safe path.
         output.unlink(missing_ok=True);runner.progress(0)
-        runner.run([*args,'--device','cpu'],duration=duration,timeout=48*3600)
+        runner.run([*args,'--device','cpu','--threads','2'],duration=duration,timeout=48*3600)
     if not output.is_file() or not output.read_text(encoding='utf-8').strip():raise SpeechUnavailable('speech_no_text')
     return output

@@ -59,6 +59,7 @@ def gpu_available(device='auto'):
 def main(argv=None):
     parser=argparse.ArgumentParser();parser.add_argument('--model',required=True);parser.add_argument('--audio',required=True);parser.add_argument('--output',required=True);parser.add_argument('--language',choices=['tr','en'],required=True)
     parser.add_argument('--format',choices=['txt','srt'],default='txt');parser.add_argument('--offset',type=float,default=0);parser.add_argument('--device',choices=['auto','cpu'],default='auto')
+    parser.add_argument('--threads',type=int,default=0)
     args=parser.parse_args(argv)
     os.environ['HF_HUB_OFFLINE']='1';os.environ['TRANSFORMERS_OFFLINE']='1';os.environ['HF_HUB_DISABLE_TELEMETRY']='1';os.environ['DO_NOT_TRACK']='1'
     model_dir=Path(args.model).resolve()
@@ -83,7 +84,9 @@ def main(argv=None):
             total=os.cpu_count() or 8
             try:idle=int(total-os.getloadavg()[0]+0.5)
             except (OSError,AttributeError):idle=total
-            threads=max(2,min(16,total//2,idle))
+            # Windows: CTranslate2 overflows a thread stack (0xC00000FD) with 16 threads
+            # and full batches (i9-14900HX); 4 threads were as fast as 8 there.
+            threads=args.threads or max(2,min(4 if sys.platform=='win32' else 16,total//2,idle))
             model=WhisperModel(str(model_dir),device='cpu',compute_type='int8',cpu_threads=threads,num_workers=1,local_files_only=True)
         options={'batch_size':16 if device=='cuda' else 8}
         if clips is not None:options['clip_timestamps']=clips
@@ -113,4 +116,17 @@ def main(argv=None):
     output.with_suffix('.segments.json').write_text(json.dumps({'language':args.language,'format':args.format,'source_offset':args.offset,'segments':records},ensure_ascii=False,indent=2),encoding='utf-8')
     print('SPEECH_COMPLETE',len(records),flush=True)
 
-if __name__=='__main__':main()
+def cli(argv=None):
+    """Run main() so that every failure lands in the log the app shows.
+    A native crash in CTranslate2 or ONNX Runtime leaves no Python traceback, and
+    a windowed (PyInstaller) build would show an uncaught one only in a dialog."""
+    import faulthandler,traceback
+    try:faulthandler.enable(file=sys.stdout,all_threads=True)
+    except (AttributeError,ValueError,OSError):pass
+    try:main(argv)
+    except SystemExit:raise
+    except BaseException:
+        print('SPEECH_ERROR\n'+traceback.format_exc(),flush=True)
+        raise SystemExit(1)
+
+if __name__=='__main__':cli()

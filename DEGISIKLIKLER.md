@@ -2,6 +2,11 @@
 
 Sürümlere göre teknik notlar (en yenisi üstte).
 
+## Masaüstü 1.9.4
+
+- Konuşma → yazı, Windows: CTranslate2 16 iş parçacığı ve dolu toplu işlerde bir iş parçacığı yığınını taşırıp (`0xC00000FD`, i9-14900HX) işçiyi iz bırakmadan kapatıyordu; uzun konuşmalı videolar "Dönüştürme aracı hata verdi" ile bitiyordu. Windows'ta işlemci yolu en fazla 4 iş parçacığı kullanır (aynı makinede 4, 6 ve 8 iş parçacığı aynı hızdaydı; `KMP_STACKSIZE` sorunu çözmedi). İşçi çökerse ikinci deneme `--threads 2` ile yapılır
+- `speech_worker.cli`: `faulthandler` yerel çökmelerde Python yığınını, yakalanmayan hatalar `SPEECH_ERROR` ile izini işlem kaydına yazar. `Runner.run` başarısız aracın çıkış kodunu ayrıntıya ekler (Windows'ta NTSTATUS onaltılık)
+
 ## Masaüstü 1.9.3
 
 - HTML → PDF (ve DOCX/ODT/EPUB): `html_images.fit_images` HTML'i LibreOffice'e vermeden önce düzenler. Boyutsuz resimler LibreOffice'te 96 dpi piksel boyutuyla yerleşiyor ve sayfadan taşıyordu (1600 px ≈ 42 cm); artık oranı korunarak en fazla 640×900 px (≈16,9×23,8 cm) olur. Başsız LibreOffice bağlantılı resimleri hiç yüklemediği için yerel resimler gömülür, WebP gibi biçimler FFmpeg ile PNG'ye çevrilir, tek başına `width="N%"` piksel genişliğe dönüştürülür (yoksa en-boy oranı bozuluyordu)
