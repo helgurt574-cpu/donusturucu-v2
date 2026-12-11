@@ -1,6 +1,6 @@
 **Dönüştürücü** — belge, fotoğraf, ses ve video dosyalarını internete yüklemeden dönüştüren, önizleyen ve düzenleyen uygulama.
 
-**Masaüstü 1.9.3 · Android 1.4.4**
+**Masaüstü 1.9.4 · Android 1.4.4**
 
 ## İndir
 
@@ -16,6 +16,11 @@
 | macOS 13+ (Intel) | `Donusturucu-macOS-Intel-Kurulum.pkg` |
 
 Kullanım kılavuzu: `Donusturucu-Kullanim-Kilavuzu.pdf` · kurulum notları: `KURULUM.txt` · sağlama toplamları: `SHA256SUMS.txt`
+
+## 1.9.4'te düzeltilenler
+
+- **Konuşmayı yazıya dökme (Windows):** çok çekirdekli işlemcilerde (ör. Intel i9 HX) uzun konuşmalı videolar "Dönüştürme aracı hata verdi" ile yarıda kalıyordu. Konuşma motoru artık Windows'ta en fazla 4 iş parçacığı kullanıyor (hız aynı) ve yine de çökerse kendiliğinden daha güvenli ayarla yeniden deniyor
+- Bir dönüştürme aracı çökerse işlem kaydında artık gerçek hata ve çıkış kodu görünüyor
 
 ## 1.9.3'te düzeltilenler
 
