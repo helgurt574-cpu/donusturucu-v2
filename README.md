@@ -51,13 +51,13 @@
 | Cihaz | Dosya | Sürüm |
 | --- | --- | --- |
 | Android 9 ve sonrası (64 bit) | [Google Play](https://play.google.com/store/apps/details?id=com.donusturucu.app) · `Donusturucu-Android-arm64.apk` | 1.4.4 |
-| Linux 64 bit (tüm dağıtımlar) | `Donusturucu-Linux-x86_64.AppImage` | 1.9.3 |
-| Linux ARM (Raspberry Pi 4/5 vb.) | `Donusturucu-Linux-arm64.AppImage` | 1.9.3 |
-| Kali (güncel, Python 3.14) | `donusturucu-kali-amd64.deb` | 1.9.3 |
-| Debian 13 (Python 3.13) | `donusturucu-debian13-amd64.deb` | 1.9.3 |
-| Windows 10 / 11 | `Donusturucu-Windows-x64-Kurulum.exe` | 1.9.3 |
-| macOS 13+ (Apple Silicon M1–M4) | `Donusturucu-macOS-Apple-Silicon-Kurulum.pkg` | 1.9.3 |
-| macOS 13+ (Intel) | `Donusturucu-macOS-Intel-Kurulum.pkg` | 1.9.3 |
+| Linux 64 bit (tüm dağıtımlar) | `Donusturucu-Linux-x86_64.AppImage` | 1.9.4 |
+| Linux ARM (Raspberry Pi 4/5 vb.) | `Donusturucu-Linux-arm64.AppImage` | 1.9.4 |
+| Kali (güncel, Python 3.14) | `donusturucu-kali-amd64.deb` | 1.9.4 |
+| Debian 13 (Python 3.13) | `donusturucu-debian13-amd64.deb` | 1.9.4 |
+| Windows 10 / 11 | `Donusturucu-Windows-x64-Kurulum.exe` | 1.9.4 |
+| macOS 13+ (Apple Silicon M1–M4) | `Donusturucu-macOS-Apple-Silicon-Kurulum.pkg` | 1.9.4 |
+| macOS 13+ (Intel) | `Donusturucu-macOS-Intel-Kurulum.pkg` | 1.9.4 |
 
 Hazır paketler bu depoda değil, [Releases](../../releases) sayfasında yayımlanır.
 
